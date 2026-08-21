@@ -1,0 +1,25 @@
+{
+	"name": "@codesook/omp-headroom",
+	"version": "1.0.0",
+	"type": "module",
+	"description": "Headroom context compression bridge for oh-my-pi",
+	"license": "MIT",
+	"scripts": {
+		"check:types": "tsc -p tsconfig.json --noEmit",
+		"test": "bun test"
+	},
+	"files": ["*.ts"],
+	"peerDependencies": {
+		"@oh-my-pi/pi-coding-agent": ">=16.1.7",
+		"@oh-my-pi/pi-tui": ">=16.1.7",
+		"@oh-my-pi/pi-ai": ">=16.1.7"
+	},
+	"devDependencies": {
+		"@oh-my-pi/pi-coding-agent": ">=16.1.7",
+		"@oh-my-pi/pi-tui": ">=16.1.7",
+		"@oh-my-pi/pi-ai": ">=16.1.7",
+		"bun-types": "latest",
+		"typescript": "latest"
+	},
+	"omp": { "extensions": ["./index.ts"] }
+}
