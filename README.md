@@ -70,6 +70,7 @@ By default, remote proxy URLs are blocked because conversation context is sent t
 /headroom status
 /headroom on
 /headroom off
+/headroom display
 /headroom health
 /headroom stats
 /headroom init
@@ -82,9 +83,10 @@ By default, remote proxy URLs are blocked because conversation context is sent t
 
 | Command | Behavior |
 | --- | --- |
-| `/headroom` or `/headroom status` | Shows current configuration and session statistics. |
+| `/headroom` or `/headroom status` | Shows current configuration and session statistics, including whether the widget is shown. |
 | `/headroom on` | Enables compression for the current session and ensures the proxy is running. |
 | `/headroom off` | Disables compression for the current session; leaves the proxy running. |
+| `/headroom display` | Toggles only the status widget for the current Pi session; does not change compression or persist a file. |
 | `/headroom health` | Checks the proxy and attempts auto-start when configured. |
 | `/headroom stats` | Displays the proxy's `/stats` response. |
 | `/headroom init` or `/headroom init all` | Creates or individually confirms replacement of all nine OMP Headroom defaults. |
@@ -93,7 +95,7 @@ By default, remote proxy URLs are blocked because conversation context is sent t
 | `/headroom init glyphs` | Initializes the seven per-state glyph files in `~/.config/codesook-omp/headroom/`. |
 | `/headroom-health` | Shortcut for `/headroom health`. |
 
-Initialization creates parent directories as needed. Existing files are confirmed independently; declining a prompt preserves that file and reports it as skipped. The generated display file is direct JSON, and generated glyphs follow the active OMP theme symbols with Unicode fallbacks.
+Initialization creates parent directories as needed. Existing files are confirmed independently; declining a prompt preserves that file and reports it as skipped. The generated display file is direct JSON with `visible: true`, and generated glyphs are static one-frame `.txt` files using the active OMP theme symbols with Unicode fallbacks.
 
 ## Operational configuration
 
@@ -175,6 +177,7 @@ The file contains the display configuration directly:
 
 ```json
 {
+  "visible": true,
   "glyphDirectory": "~/.config/codesook-omp/headroom",
   "status": {
     "off": "{icon} HR disabled",
@@ -184,6 +187,8 @@ The file contains the display configuration directly:
   }
 }
 ```
+
+`visible` controls the widget's startup state only. Set `"visible": false` to start a session with the widget hidden; omitting `visible` keeps it shown. `/headroom display` changes this setting only for the current Pi session and never writes the display configuration file.
 
 `templates` is also accepted as an alias for `status`.
 
@@ -234,14 +239,23 @@ online.txt
 compressed.txt
 ```
 
-Example:
+Example static asset:
 
 ```text
 # ~/.config/codesook-omp/headroom/compressed.txt
 󰄬
 ```
 
-If a state file is missing or empty, the plugin falls back to the active OMP symbol preset. This gives Unicode, Nerd Font, and ASCII themes their own default glyphs without requiring a file.
+Each asset is a plain `.txt` file. Without an `fps=` directive, the widget renders only its first actual frame. To opt into animation, put the exact `fps=16` directive on the first non-empty line before the first frame:
+
+```text
+fps=16
+􁩱􁩲
+
+􁩳􁩴
+```
+
+Blank-line-separated blocks are frames, and each block is rendered as one glyph frame. A malformed, zero, negative, or otherwise invalid `fps=` value is removed and disables animation; the actual glyph frames still load and the widget uses the first one. Missing or empty files fall back to the active OMP theme symbol. The current `off.txt` style can remain static as-is; add `fps=16` before its first frame when animation is wanted.
 
 A custom `glyphDirectory` may be set in the `headroom` display configuration. Paths beginning with `~/` are expanded against the current user's home directory.
 

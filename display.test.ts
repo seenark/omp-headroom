@@ -6,8 +6,10 @@ import {
 	DEFAULT_DISPLAY_CONFIG,
 	DEFAULT_GLYPHS,
 	DEFAULT_TEMPLATES,
+	isDisplayVisible,
 	loadDisplayConfig,
 	loadGlyph,
+	loadGlyphAsset,
 	loadGlyphFrames,
 	renderDisplay,
 	resolveThemeGlyph,
@@ -47,9 +49,13 @@ describe("Headroom display", () => {
 			compressed: "✓",
 		});
 		expect(DEFAULT_DISPLAY_CONFIG).toEqual({
+			visible: true,
 			glyphDirectory: "~/.config/codesook-omp/headroom",
 			status: DEFAULT_TEMPLATES,
 		});
+		expect(isDisplayVisible({})).toBe(true);
+		expect(isDisplayVisible({ visible: false })).toBe(false);
+		expect(isDisplayVisible({ visible: "false" as unknown as boolean })).toBe(true);
 	});
 
 	it("uses theme symbols for generated glyph defaults and falls back when empty", () => {
@@ -79,6 +85,40 @@ describe("Headroom display", () => {
 		} finally {
 			fs.rmSync(directory, { recursive: true, force: true });
 		}
+	});
+	it("parses legacy, multi-character, and opt-in animated glyph assets", () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "omp-headroom-glyph-assets-"));
+		const config = { glyphDirectory: directory };
+		try {
+			fs.writeFileSync(path.join(directory, "off.txt"), "\n  fps=16  \nAB\n\nCD\n");
+			expect(loadGlyphAsset("off", config)).toEqual({ frames: ["AB", "CD"], fps: 16 });
+
+			fs.writeFileSync(path.join(directory, "online.txt"), "A B");
+			expect(loadGlyphAsset("online", config)).toEqual({ frames: ["A", "B"], fps: undefined });
+
+			for (const directive of ["bad", "0", "-4"]) {
+				fs.writeFileSync(path.join(directory, "idle.txt"), `fps=${directive}\nA\n\nB`);
+				expect(loadGlyphAsset("idle", config)).toEqual({ frames: ["A", "B"], fps: undefined });
+			}
+
+			fs.writeFileSync(path.join(directory, "offline.txt"), " \n\t\n");
+			expect(loadGlyphAsset("offline", config)).toEqual({ frames: [], fps: undefined });
+			expect(loadGlyph("offline", config, "fallback")).toBe("fallback");
+			expect(loadGlyphAsset("compressed", config)).toEqual({ frames: [], fps: undefined });
+		} finally {
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("renders preloaded glyph frames without rereading the asset", () => {
+		const config = {
+			glyphDirectory: "/path/that/does/not/exist",
+			status: { compressed: "{icon} {label} -{compressionPercent}% {tokensSaved} {state} {proxyStatus}" },
+		};
+
+		expect(renderDisplay("compressed", values, config, "fallback", 1, ["A", "B"])).toBe(
+			"B Headroom -32% 1,234 compressed online",
+		);
 	});
 
 	it("uses the OMP symbol fallback when a state file is absent", () => {

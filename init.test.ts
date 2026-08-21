@@ -49,6 +49,7 @@ describe("Headroom initialization", () => {
 				...states.map((state) => path.join(root, "nested", "glyphs", `${state}.txt`)),
 			]);
 			expect(files[0]?.content).toBe(`${JSON.stringify(DEFAULT_HEADROOM_SETTINGS, null, 2)}\n`);
+			expect(files[1]?.content).toBe(`${JSON.stringify(DEFAULT_DISPLAY_CONFIG, null, 2)}\n`);
 			expect(JSON.parse(files[1]?.content ?? "")).toEqual(DEFAULT_DISPLAY_CONFIG);
 			expect(files.slice(2).map((file) => file.content)).toEqual(["D\n", "W\n", "P\n", "A\n", "H\n", "S\n", "S\n"]);
 		} finally {

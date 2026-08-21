@@ -26,6 +26,7 @@ export interface DisplayValues {
 }
 
 export interface DisplayConfig {
+	visible?: boolean;
 	status?: Partial<Record<DisplayState, string>>;
 	templates?: Partial<Record<DisplayState, string>>;
 	glyphDirectory?: string;
@@ -60,9 +61,14 @@ export const DEFAULT_GLYPHS: Record<DisplayState, string> = {
 	compressed: "✓",
 };
 export const DEFAULT_DISPLAY_CONFIG: DisplayConfig = {
+	visible: true,
 	glyphDirectory: DEFAULT_GLYPH_DIRECTORY,
 	status: { ...DEFAULT_TEMPLATES },
 };
+
+export function isDisplayVisible(config: DisplayConfig): boolean {
+	return config.visible !== false;
+}
 
 const THEME_GLYPH_KEYS: Record<DisplayState, string> = {
 	off: "status.disabled",
@@ -101,18 +107,43 @@ export function loadDisplayConfig(configPath = DISPLAY_CONFIG_PATH): DisplayConf
 	}
 }
 
-export function loadGlyphFrames(state: DisplayState, config: DisplayConfig = {}): string[] {
+export interface GlyphAsset {
+	frames: string[];
+	fps?: number;
+}
+
+export function loadGlyphAsset(state: DisplayState, config: DisplayConfig = {}): GlyphAsset {
 	const glyphDirectory = expandHome(config.glyphDirectory ?? GLYPH_DIR);
 	try {
-		const frames = fs
-			.readFileSync(path.join(glyphDirectory, `${state}.txt`), "utf8")
-			.trim()
-			.split(/\s+/)
-			.filter(Boolean);
-		return frames;
+		const source = fs.readFileSync(path.join(glyphDirectory, `${state}.txt`), "utf8");
+		const lines = source.split(/\r?\n/);
+		const firstNonEmptyIndex = lines.findIndex((line) => line.trim().length > 0);
+		let fps: number | undefined;
+		if (firstNonEmptyIndex >= 0) {
+			const directive = /^fps=(.*)$/.exec(lines[firstNonEmptyIndex]!.trim());
+			if (directive) {
+				const candidate = Number(directive[1]!.trim());
+				if (Number.isFinite(candidate) && candidate > 0) fps = candidate;
+				lines.splice(firstNonEmptyIndex, 1);
+			}
+		}
+
+		const body = lines.join("\n");
+		if (!body.trim()) return { frames: [], fps: undefined };
+		const frames = /\r?\n[ \t]*\r?\n/.test(body)
+			? body
+					.split(/\r?\n[ \t]*\r?\n/)
+					.map((frame) => frame.trim())
+					.filter(Boolean)
+			: body.trim().split(/\s+/).filter(Boolean);
+		return { frames, fps };
 	} catch {
-		return [];
+		return { frames: [], fps: undefined };
 	}
+}
+
+export function loadGlyphFrames(state: DisplayState, config: DisplayConfig = {}): string[] {
+	return loadGlyphAsset(state, config).frames;
 }
 
 export function loadGlyph(
@@ -131,8 +162,14 @@ export function renderDisplay(
 	config: DisplayConfig = loadDisplayConfig(),
 	fallbackGlyph = DEFAULT_GLYPHS[state],
 	frame = 0,
+	glyphFrames?: readonly string[],
 ): string {
-	const icon = loadGlyph(state, config, fallbackGlyph, frame);
+	const icon =
+		glyphFrames === undefined
+			? loadGlyph(state, config, fallbackGlyph, frame)
+			: glyphFrames.length > 0
+				? glyphFrames[Math.abs(frame) % glyphFrames.length]!
+				: fallbackGlyph;
 	const all: DisplayValues = { ...values, icon, state };
 	const templates = config.status ?? config.templates ?? {};
 	const template = templates[state] ?? DEFAULT_TEMPLATES[state];

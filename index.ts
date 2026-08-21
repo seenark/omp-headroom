@@ -3,7 +3,16 @@ import { truncateToWidth, visibleWidth } from "@oh-my-pi/pi-tui";
 import { applyCompressionResult, buildCompressionPayload } from "./bridge.ts";
 import { HeadroomHttpClient } from "./client.ts";
 import { isRemoteBlocked, loadHeadroomConfig } from "./config.ts";
-import { loadDisplayConfig, renderDisplay, resolveThemeGlyph, widgetState, type DisplayState } from "./display.ts";
+import {
+	DISPLAY_CONFIG_PATH,
+	isDisplayVisible,
+	loadDisplayConfig,
+	loadGlyphAsset,
+	renderDisplay,
+	resolveThemeGlyph,
+	widgetState,
+	type DisplayState,
+} from "./display.ts";
 import {
 	buildHeadroomInitFiles,
 	writeHeadroomInitFiles,
@@ -14,9 +23,9 @@ import { startPersistentHeadroomProxy } from "./proxy-manager.ts";
 import type { AgentMessage, CompressResult, HeadroomConfig, HeadroomStats } from "./types.ts";
 
 const STATUS_KEY = "headroom";
-const SUBCOMMANDS = ["status", "on", "off", "health", "stats", "init"] as const;
+const SUBCOMMANDS = ["status", "on", "off", "display", "health", "stats", "init"] as const;
 const INIT_TARGETS = ["config", "display", "glyphs", "all"] as const;
-const HEADROOM_USAGE = "Usage: /headroom [on|off|status|health|stats|init [config|display|glyphs|all]]";
+const HEADROOM_USAGE = "Usage: /headroom [on|off|status|display|health|stats|init [config|display|glyphs|all]]";
 
 type Subcommand = (typeof SUBCOMMANDS)[number];
 
@@ -27,6 +36,7 @@ interface ParsedCommand {
 
 interface HeadroomRuntimeState {
 	enabled: boolean;
+	displayVisible: boolean;
 	proxyOnline: boolean | null;
 	proxyStarting: boolean;
 	proxyStartAttempted: boolean;
@@ -46,10 +56,11 @@ interface HeadroomRuntime {
 
 export interface HeadroomExtensionOptions {
 	initPaths?: HeadroomInitPaths;
+	displayConfigPath?: string;
 }
 
 export default function headroomExtension(pi: ExtensionAPI, options: HeadroomExtensionOptions = {}) {
-	const runtime = createRuntime();
+	const runtime = createRuntime(options.displayConfigPath);
 
 	pi.on("session_start", (_event, ctx) => {
 		if (isRemoteBlocked(runtime.config)) {
@@ -107,11 +118,12 @@ export default function headroomExtension(pi: ExtensionAPI, options: HeadroomExt
 	});
 }
 
-function createRuntime(): HeadroomRuntime {
+function createRuntime(displayConfigPath = DISPLAY_CONFIG_PATH): HeadroomRuntime {
 	const config = loadHeadroomConfig();
 	const client = new HeadroomHttpClient({ baseUrl: config.baseUrl, timeoutMs: config.timeoutMs });
 	const state: HeadroomRuntimeState = {
 		enabled: config.enabled,
+		displayVisible: isDisplayVisible(loadDisplayConfig(displayConfigPath)),
 		proxyOnline: null,
 		proxyStarting: false,
 		proxyStartAttempted: false,
@@ -125,7 +137,7 @@ function createRuntime(): HeadroomRuntime {
 		client,
 		state,
 		refreshStatus(ctx) {
-			refreshStatus(ctx, runtime.config, runtime.state);
+			refreshStatus(ctx, runtime.config, runtime.state, displayConfigPath);
 		},
 		async updateHealth(ctx) {
 			const online = await updateHealthState(runtime);
@@ -348,6 +360,17 @@ async function handleCommand(runtime: HeadroomRuntime, parsed: ParsedCommand, ct
 		ctx.ui.notify("Headroom compression disabled for this Pi session. The proxy process is left running.", "info");
 		return;
 	}
+	if (command === "display") {
+		runtime.state.displayVisible = !runtime.state.displayVisible;
+		runtime.refreshStatus(ctx);
+		ctx.ui.notify(
+			runtime.state.displayVisible
+				? "Headroom display shown for this Pi session."
+				: "Headroom display hidden for this Pi session.",
+			"info",
+		);
+		return;
+	}
 	if (command === "health") {
 		runtime.state.proxyStartAttempted = false;
 		const healthy = await runtime.ensureProxy(ctx);
@@ -399,8 +422,18 @@ async function handleInitCommand(ctx: ExtensionContext, target: HeadroomInitTarg
 function formatInitSummary(label: string, files: readonly string[]): string {
 	return files.length > 0 ? `${label} (${files.length}):\n${files.map((file) => `  ${file}`).join("\n")}` : `${label}: none`;
 }
-function refreshStatus(ctx: ExtensionContext, config: HeadroomConfig, state: HeadroomRuntimeState): void {
+function refreshStatus(
+	ctx: ExtensionContext,
+	config: HeadroomConfig,
+	state: HeadroomRuntimeState,
+	displayConfigPath: string,
+): void {
 	if (!ctx.hasUI) return;
+	if (!state.displayVisible) {
+		ctx.ui.setWidget(STATUS_KEY, undefined);
+		return;
+	}
+
 	const compressed = Boolean(state.stats.last);
 	const displayState = widgetState(
 		state.enabled,
@@ -409,7 +442,8 @@ function refreshStatus(ctx: ExtensionContext, config: HeadroomConfig, state: Hea
 		state.proxyOnline,
 		compressed,
 	);
-	const displayConfig = loadDisplayConfig();
+	const displayConfig = loadDisplayConfig(displayConfigPath);
+	const glyphAsset = loadGlyphAsset(displayState, displayConfig);
 	const values = {
 		label: "Headroom",
 		compressionPercent: state.stats.last ? Math.round((1 - state.stats.last.compressionRatio) * 100) : 0,
@@ -420,17 +454,39 @@ function refreshStatus(ctx: ExtensionContext, config: HeadroomConfig, state: Hea
 		error: state.stats.lastError ?? "",
 	};
 	const fallbackGlyph = resolveThemeGlyph(ctx.ui.theme, displayState);
-	const text = renderDisplay(displayState, values, displayConfig, fallbackGlyph);
 	ctx.ui.setWidget(
 		STATUS_KEY,
-		() => ({
-			dispose() {},
-			invalidate() {},
-			render(width: number): readonly string[] {
-				const clipped = truncateToWidth(text, width, "", false);
-				return [" ".repeat(Math.max(0, width - visibleWidth(clipped))) + clipped];
-			},
-		}),
+		(tui) => {
+			let frame = 0;
+			let timer: Timer | undefined;
+			let disposed = false;
+			const component = {
+				dispose() {
+					if (disposed) return;
+					disposed = true;
+					if (timer) {
+						ctx.clearTimer(timer);
+						timer = undefined;
+					}
+				},
+				invalidate() {},
+				render(width: number): readonly string[] {
+					const text = renderDisplay(displayState, values, displayConfig, fallbackGlyph, frame, glyphAsset.frames);
+					const clipped = truncateToWidth(text, width, "", false);
+					return [" ".repeat(Math.max(0, width - visibleWidth(clipped))) + clipped];
+				},
+			};
+
+			if (glyphAsset.fps !== undefined && glyphAsset.frames.length >= 2) {
+				const intervalMs = Math.max(1, Math.round(1000 / glyphAsset.fps));
+				timer = ctx.setInterval(() => {
+					if (disposed) return;
+					frame = (frame + 1) % glyphAsset.frames.length;
+					tui.requestComponentRender(component);
+				}, intervalMs);
+			}
+			return component;
+		},
 		{ placement: "belowEditor" },
 	);
 }
@@ -463,6 +519,7 @@ function renderStatus(config: HeadroomConfig, state: HeadroomRuntimeState): stri
 	const lines = [
 		"Headroom token compression",
 		`  Enabled: ${state.enabled ? "yes" : "no"}`,
+		`  Display: ${state.displayVisible ? "shown" : "hidden"}`,
 		`  Proxy:   ${config.baseUrl} (${state.proxyOnline === true ? "online" : state.proxyStarting ? "starting" : state.proxyOnline === false ? "not running" : "unknown"})`,
 		`  Auto-start: ${config.autoStart ? `yes (${config.command})` : "no"}`,
 		`  Shutdown: proxy is left running after Pi exits`,
