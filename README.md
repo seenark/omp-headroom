@@ -1,6 +1,6 @@
 # @codesook/omp-headroom
 
-Headroom context-compression extension for [oh-my-pi](https://github.com/ariadneai/oh-my-pi).
+Headroom context-compression extension for [oh-my-pi](https://github.com/can1357/oh-my-pi).
 
 This plugin replaces the existing Pi Headroom extension behavior in OMP:
 
@@ -15,32 +15,66 @@ Quota/subscription usage is intentionally not included.
 
 ## Requirements
 
-- OMP with extension/plugin support.
+- OMP 16.1.7 or newer with extension/plugin support.
 - Headroom proxy installed and available:
 
 ```bash
-pip install "headroom-ai[proxy]"
+python3 -m pip install "headroom-ai[proxy]"
 ```
 
 - `@oh-my-pi/pi-coding-agent` `>=16.1.7`.
 - `@oh-my-pi/pi-tui` `>=16.1.7`.
 - `@oh-my-pi/pi-ai` `>=16.1.7`.
 
-## Install
+## Install in OMP
 
-Install from a local checkout:
+The plugin is installed through OMP's plugin manager. It does not patch OMP core.
 
-```bash
-omp plugin install /Volumes/HadesGodBlue/CodeSook/omp-headroom
-```
+### Install from GitHub
 
-For a one-off local test without installing the plugin:
+Install the public repository for the current user:
 
 ```bash
-omp --extension /Volumes/HadesGodBlue/CodeSook/omp-headroom
+omp plugin install github:seenark/omp-headroom
 ```
 
-The package exposes `./index.ts` through `package.json`:
+For a project-scoped installation, use the project scope instead:
+
+```bash
+omp plugin install --scope project github:seenark/omp-headroom
+```
+
+### Install from a local checkout
+
+```bash
+git clone https://github.com/seenark/omp-headroom.git
+omp plugin install ./omp-headroom
+```
+
+From inside an existing checkout, run `omp plugin install .`.
+
+For plugin development, link the checkout so edits are picked up without copying:
+
+```bash
+omp plugin link /path/to/omp-headroom
+```
+
+### One-off load
+
+Load the entrypoint for a single OMP process without installing it:
+
+```bash
+omp --extension /path/to/omp-headroom/index.ts
+```
+
+### Verify or remove
+
+```bash
+omp plugin list
+omp plugin doctor
+```
+
+The package manifest registers `./index.ts` as an OMP extension:
 
 ```json
 {
@@ -49,6 +83,51 @@ The package exposes `./index.ts` through `package.json`:
   }
 }
 ```
+
+Remove an installed copy with:
+
+```bash
+omp plugin uninstall @codesook/omp-headroom
+```
+
+## First use
+
+1. Install the Headroom proxy if it is not already available:
+
+   ```bash
+   python3 -m pip install "headroom-ai[proxy]"
+   ```
+
+   The `headroom` executable must be on the `PATH` used to launch OMP. If it is
+   installed elsewhere, set `PI_HEADROOM_COMMAND` to its full path.
+2. Start OMP:
+
+   ```bash
+   omp
+   ```
+3. Run these slash commands inside the OMP session:
+
+   ```text
+   /headroom health
+   /headroom status
+   ```
+
+With the default settings, compression is enabled at session start and the
+plugin tries to start a persistent local proxy at
+`http://127.0.0.1:8788`. `/headroom health` checks the proxy immediately;
+`/headroom on` and `/headroom off` change compression for the current session
+only. The proxy is intentionally left running when OMP exits.
+
+To create the configuration, display file, and seven glyph files interactively:
+
+```text
+/headroom init
+```
+
+Initialization asks before overwriting each existing file. Use
+`/headroom init config`, `/headroom init display`, or `/headroom init glyphs` to
+initialize only one group.
+
 
 ## How compression works
 
@@ -86,7 +165,7 @@ By default, remote proxy URLs are blocked because conversation context is sent t
 | `/headroom` or `/headroom status` | Shows current configuration and session statistics, including whether the widget is shown. |
 | `/headroom on` | Enables compression for the current session and ensures the proxy is running. |
 | `/headroom off` | Disables compression for the current session; leaves the proxy running. |
-| `/headroom display` | Toggles only the status widget for the current Pi session; does not change compression or persist a file. |
+| `/headroom display` | Toggles only the status widget for the current OMP session; does not change compression or persist a file. |
 | `/headroom health` | Checks the proxy and attempts auto-start when configured. |
 | `/headroom stats` | Displays the proxy's `/stats` response. |
 | `/headroom init` or `/headroom init all` | Creates or individually confirms replacement of all nine OMP Headroom defaults. |
@@ -188,7 +267,7 @@ The file contains the display configuration directly:
 }
 ```
 
-`visible` controls the widget's startup state only. Set `"visible": false` to start a session with the widget hidden; omitting `visible` keeps it shown. `/headroom display` changes this setting only for the current Pi session and never writes the display configuration file.
+`visible` controls the widget's startup state only. Set `"visible": false` to start a session with the widget hidden; omitting `visible` keeps it shown. `/headroom display` changes this setting only for the current OMP session and never writes the display configuration file.
 
 `templates` is also accepted as an alias for `status`.
 
@@ -217,7 +296,6 @@ Default status text remains compatible with the Pi extension:
 ✓ Headroom
 ✓ Headroom -32% (1,234 saved)
 ```
-
 
 ## Per-state glyph files
 
@@ -277,6 +355,53 @@ PI_HEADROOM_ALLOW_REMOTE=1 omp
 ```
 
 Do not enable this unless the remote proxy is trusted with the conversation context.
+
+## Troubleshooting
+
+### Proxy offline
+
+Check the proxy from inside OMP:
+
+```text
+/headroom health
+```
+
+If auto-start is disabled or cannot find the executable, start it manually:
+
+```bash
+HEADROOM_TELEMETRY=off headroom proxy \
+  --host 127.0.0.1 --port 8788 --mode token --no-cache
+```
+
+Then run `/headroom health` again. Use `PI_HEADROOM_COMMAND` when the
+`headroom` executable is not on OMP's `PATH`.
+
+### Compression does not run
+
+Run `/headroom status` and `/headroom stats`. Compression is attempted only
+when all of these are true:
+
+- compression is enabled for the session;
+- the proxy is healthy;
+- context usage is at least `minContextTokens`;
+- at least one `toolResult` is at least `minMessageChars` characters.
+
+Lower the thresholds in `settings.json` or with the corresponding environment
+variables when testing. A failed request or safety-alignment check leaves the
+original OMP context unchanged.
+
+### Remote proxy warning
+
+If the widget reports `Headroom remote blocked`, the configured URL is not
+local. Keep the default local-only policy, or explicitly opt in only for a
+trusted proxy:
+
+```bash
+PI_HEADROOM_ALLOW_REMOTE=1 omp
+```
+
+This sends conversation context to that remote service.
+
 
 ## Development
 
